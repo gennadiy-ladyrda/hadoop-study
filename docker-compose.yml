@@ -1,22 +1,28 @@
 services:
 
   spark-master:
-    image: apache/spark:3.5.8-scala2.12-java11-python3-r-ubuntu
+    image: apache/spark:3.5.0-scala2.12-java11-python3-r-ubuntu
     command:
       - /opt/spark/bin/spark-class
       - org.apache.spark.deploy.master.Master
     ports:
       - "7077:7077"
       - "8080:8080"
+    volumes:
+      - ./data:/home/jovyan/work/data
+      - ./data:/home/jovyan/data
 
   spark-worker:
-    image: apache/spark:3.5.8-scala2.12-java11-python3-r-ubuntu
+    image: apache/spark:3.5.0-scala2.12-java11-python3-r-ubuntu
     depends_on:
       - spark-master
     command:
       - /opt/spark/bin/spark-class
       - org.apache.spark.deploy.worker.Worker
       - spark://spark-master:7077
+    volumes:
+      - ./data:/home/jovyan/work/data
+      - ./data:/home/jovyan/data
 
   postgres:
     image: postgres:15
@@ -54,13 +60,27 @@ services:
       - hive_warehouse:/opt/hive/data/warehouse
 
   jupyter:
-    image: jupyter/pyspark-notebook:latest
+    build:
+      context: .
+      dockerfile: docker/jupyter/Dockerfile
+    depends_on:
+      - spark-master
+      - spark-worker
     ports:
       - "8888:8888"
     environment:
       - SPARK_MASTER=spark://spark-master:7077
+      - PYSPARK_PYTHON=python3
+      - PYSPARK_DRIVER_PYTHON=python3
     volumes:
+      - ./data:/home/jovyan/work/data
       - ./data:/home/jovyan/data
+      - ./notebooks:/home/jovyan/work/notebooks
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import socket; socket.create_connection(('127.0.0.1', 8888), 5).close()\" || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
 
 volumes:
   postgres_data:
