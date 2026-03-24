@@ -18,6 +18,7 @@ The main user workflow is:
 - the custom Jupyter image is intentionally based on the same Spark image/version as the cluster
 - `postgres` is used for Hive metastore storage
 - `hive-metastore` uses `apache/hive:3.1.3` and runs as `linux/amd64`
+- `notebooks/2nd-task.ipynb` is the Hive integration notebook
 
 ## Critical Invariants
 
@@ -28,6 +29,11 @@ The main user workflow is:
   - `/home/jovyan/work/data`
   - `/home/jovyan/data`
 - These duplicate mounts are intentional because existing notebook code uses both path styles
+- Keep Hive warehouse aligned on `/opt/hive/data/warehouse` across Spark, Jupyter, and Hive Metastore, backed by the shared host path `./data/warehouse`; managed Hive tables fail if this path is not shared and writable from every relevant container
+- Keep Postgres configured for `md5` auth in this stack; Hive 3.1.3 failed against Postgres SCRAM auth with `The authentication type 10 is not supported`
+- Keep Hive metastore reachable on `hive-metastore:9083`; the Hive notebook assumes this service name and port
+- Keep `hive-metastore` startup idempotent: it must skip `initSchema` when the schema already exists, otherwise restarts fail with `relation ... already exists`
+- In `notebooks/2nd-task.ipynb`, always recreate the `SparkSession` when rerunning the bootstrap cell; reusing a stale session after container restarts causes Hive metastore errors like `Cannot write to null outputStream`
 - If an agent changes repository behavior, architecture, setup, commands, paths, versions, or important workflow assumptions, it must update `AGENTS.md` in the same task
 - If an agent discovers important repository facts during code reading or debugging that would help a future agent load context correctly, it should add or refresh that knowledge in `AGENTS.md`
 
@@ -45,6 +51,11 @@ The main user workflow is:
 - Missing `PYTHONPATH` in Jupyter caused `ModuleNotFoundError: No module named 'pyspark'`
 - Missing shared `data/` mounts in Spark worker caused file read/write failures for Spark executors
 - Writing parquet to `/home/jovyan/data/...` failed until that path was mounted into Spark containers too
+- Hive metastore initialization failed until Postgres was switched from SCRAM to `md5`
+- Spark + Hive notebook initially failed because `hive.metastore.uris` was set as a generic config and because metastore was not ready yet
+- Hive `INSERT OVERWRITE TABLE` for managed tables failed until Spark, Jupyter, and Hive shared the writable warehouse path `/opt/hive/data/warehouse`
+- `hive-metastore` crashed on restart until its startup stopped re-running `schematool -initSchema` against an already initialized Postgres database
+- Reusing an old notebook `SparkSession` after restarting Docker services caused metastore RPC failures until the bootstrap cell was changed to stop and recreate the session
 
 ## Standard Commands
 
@@ -85,3 +96,4 @@ docker compose logs --tail=200 spark-master spark-worker
 
 - `data/` is gitignored, so generated parquet output is expected to stay untracked
 - `.ipynb_checkpoints/` may exist and can usually be ignored unless notebook recovery is needed
+- If working on Hive integration, prefer `spark.hadoop.hive.metastore.uris` over plain `hive.metastore.uris`
